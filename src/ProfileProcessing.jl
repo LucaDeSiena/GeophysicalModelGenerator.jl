@@ -2,7 +2,7 @@
 # this is ProfileProcessing.jl
 # It contains functions and type definitions to gather selected data for given profiles
 
-export ProfileData, extract_ProfileData, create_ProfileData, GMG_Dataset, load_dataset_file, combine_vol_data
+export ProfileData, extract_ProfileData, GMG_Dataset, load_dataset_file, combine_vol_data
 export extract_ProfileData!, read_picked_profiles
 import Base: show
 
@@ -16,32 +16,36 @@ Structure that holds profile data (interpolated/projected on the profile)
         depth           ::  Union{Nothing,Float64}
         VolData         ::  GeophysicalModelGenerator.GeoData
         SurfData        ::  Union{Nothing, NamedTuple}
+        TopoData        ::  Union{Nothing, NamedTuple}
         PointData       ::  Union{Nothing, NamedTuple}
+        ScreenshotData  ::  Union{Nothing, NamedTuple}
     end
 
     Structure to store cross section data
 """
 mutable struct ProfileData
-    vertical        ::  Bool # vertical:true, horizontal:false
-    start_lonlat    ::  Union{Nothing, Tuple{Float64,Float64}}
-    end_lonlat      ::  Union{Nothing, Tuple{Float64,Float64}}
-    depth           ::  Union{Nothing, Float64}
-    VolData         ::  Union{Nothing, GeophysicalModelGenerator.GeoData}
-    SurfData        ::  Union{Nothing, NamedTuple}
-    PointData       ::  Union{Nothing, NamedTuple}
+    vertical::Bool # vertical:true, horizontal:false
+    start_lonlat::Union{Nothing, Tuple{Float64, Float64}}
+    end_lonlat::Union{Nothing, Tuple{Float64, Float64}}
+    depth::Union{Nothing, Float64}
+    VolData::Union{Nothing, GeophysicalModelGenerator.GeoData}
+    SurfData::Union{Nothing, NamedTuple}
+    TopoData::Union{Nothing, NamedTuple}
+    PointData::Union{Nothing, NamedTuple}
+    ScreenshotData::Union{Nothing, NamedTuple}
 
-    function ProfileData(;kwargs...) # this constructor allows to define only certain fields and leave the others blank
-        K = new(true,nothing,nothing,nothing,nothing,nothing,nothing)
+    function ProfileData(; kwargs...) # this constructor allows to define only certain fields and leave the others blank
+        K = new(true, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing)
         for (key, value) in kwargs
             # make sure that start and end point are given as tuples of Float64
-            if key==Symbol("start_lonlat")
-                setfield!(K, key, convert(Tuple{Float64,Float64},Float64.(value)))
+            if key == Symbol("start_lonlat")
+                setfield!(K, key, convert(Tuple{Float64, Float64}, Float64.(value)))
                 setfield!(K, :vertical, true)
-            elseif key==Symbol("end_lonlat")
-                setfield!(K, key, convert(Tuple{Float64,Float64},Float64.(value)))
+            elseif key == Symbol("end_lonlat")
+                setfield!(K, key, convert(Tuple{Float64, Float64}, Float64.(value)))
                 setfield!(K, :vertical, true)
-            elseif key==Symbol("depth")
-                setfield!(K, key, convert(Float64,value))
+            elseif key == Symbol("depth")
+                setfield!(K, key, convert(Float64, value))
                 setfield!(K, :vertical, false)
             else
                 setfield!(K, key, value)
@@ -50,7 +54,6 @@ mutable struct ProfileData
         return K
     end
 end
-
 
 function show(io::IO, g::ProfileData)
     if g.vertical
@@ -66,10 +69,15 @@ function show(io::IO, g::ProfileData)
     if !isnothing(g.SurfData)
         println(io, "    SurfData : $(keys(g.SurfData)) ")
     end
+    if !isnothing(g.TopoData)
+        println(io, "    TopoData : $(keys(g.TopoData)) ")
+    end
     if !isnothing(g.PointData)
         println(io, "        PointData: $(keys(g.PointData)) ")
     end
-
+    if !isnothing(g.ScreenshotData)
+        println(io, "        ScreenshotData: $(keys(g.ScreenshotData)) ")
+    end
     return nothing
 end
 
@@ -78,30 +86,30 @@ end
 Structure that stores info about a GMG Dataset, which is useful to collect a wide variety of datasets.
 
 - Name    :: String          # Name of the dataset
-- Type    :: String          # Volumetric, Surface, Point, Screenshot
+- Type    :: String          # Volume, Surface, Point, Screenshot or Topography (any other value throws an error)
 - DirName :: String          # Directory name or url of dataset
 - active  :: Bool            # should this data be loaded or not?
 
 """
 mutable struct GMG_Dataset
-    Name    :: String          # Name of the dataset
-    Type    :: String          # Volumetric, Surface, Point, Screenshot
-    DirName :: String          # Directory name or url of dataset
-    active  :: Bool            # active in the GUI or not?
+    Name::String          # Name of the dataset
+    Type::String          # Volume, Surface, Point, Screenshot or Topography
+    DirName::String          # Directory name or url of dataset
+    active::Bool            # active in the GUI or not?
 
-    function GMG_Dataset(Name::String,Type::String,DirName::String,active::Bool=false)
+    function GMG_Dataset(Name::String, Type::String, DirName::String, active::Bool = false)
         Type = strip(Type)
         Name = strip(Name)
         DirName = strip(DirName)
 
-        if !any(occursin.(Type,["Volume","Surface","Point","Screenshot","Topography"]))
+        if !(Type in ("Volume", "Surface", "Point", "Screenshot", "Topography"))
             error("Type should be either: Volume,Surface,Point,Topography or Screenshot. Is: $Type.")
         end
 
-        if DirName[end-4:end] == ".jld2"
-            DirName = DirName[1:end-5]
+        if endswith(DirName, ".jld2")
+            DirName = DirName[1:(end - 5)]
         end
-        new(Name,Type,DirName,active)
+        return new(Name, Type, DirName, active)
     end
 
 end
@@ -145,26 +153,30 @@ Note that the first line of the file is skipped.
 Here, the meaning of the variables is:
 - `Name`: The name of the dataset to be loaded
 - `Location`: the location of the file (directory and filename) on your local machine, or an url where we can download the file from the web. The url is expected to start with "http".
-- `Type`: type of the dataset (Volume, Surface, Point, Screenshot)
+- `Type`: type of the dataset (Volume, Surface, Point, Screenshot, Topography)
 - `Active`: Do we want this file to be loaded or not? Optional parameter that defaults to `true`
+
+A file with fewer than 3 or more than 4 columns throws an error.
 
 """
 function load_dataset_file(file_datasets::String)
-    datasets    = readdlm(file_datasets,',',skipstart =1); # read information on datasets to be used from text file
-    n           = size(datasets,1)
+    datasets = readdlm(file_datasets, ',', skipstart = 1)  # read information on datasets to be used from text file
+    n = size(datasets, 1)
 
     # Deal with last column (in case it is not specified or not specified everywhere)
-    if size(datasets,2)==4
-        active      = datasets[:,4]
-        active      = replace(active,""=>true)
-        active      = Bool.(active)
-    elseif size(datasets,2)==3
-        active      = ones(Bool,n)
+    if size(datasets, 2) == 4
+        active = datasets[:, 4]
+        active = replace(active, "" => true)
+        active = Bool.(active)
+    elseif size(datasets, 2) == 3
+        active = ones(Bool, n)
+    else
+        error("The dataset file $file_datasets should have 3 or 4 columns (Name, Location, Type, [Active]); it has $(size(datasets, 2)).")
     end
 
     Datasets = Vector{GMG_Dataset}()
-    for i=1:n
-        push!(Datasets, GMG_Dataset( String(datasets[i,1]), String(datasets[i,3]), String(datasets[i,2]), active[i]))
+    for i in 1:n
+        push!(Datasets, GMG_Dataset(String(datasets[i, 1]), String(datasets[i, 3]), String(datasets[i, 2]), active[i]))
     end
 
     return Datasets
@@ -179,30 +191,30 @@ This loads all the active datasets in `Datasets`, and returns a NamedTuple with 
 function load_GMG(Datasets::Vector{GMG_Dataset})
 
 
-    DataPoint       =   NamedTuple();
-    DataSurf        =   NamedTuple();
-    DataScreenshot  =   NamedTuple();
-    DataVol         =   NamedTuple();
-    DataTopo        =   NamedTuple();
+    DataPoint = NamedTuple()
+    DataSurf = NamedTuple()
+    DataScreenshot = NamedTuple()
+    DataVol = NamedTuple()
+    DataTopo = NamedTuple()
     for data in Datasets
         if data.active
             # load into NamedTuple (I'm sure this can be done more compact somehow..)
             loaded_data = load_GMG(data)
-            if data.Type=="Volume"
-                DataVol         =   merge(DataVol,loaded_data)
-            elseif data.Type=="Surface"
-                DataSurf        =   merge(DataSurf,loaded_data)
-            elseif data.Type=="Point"
-                DataPoint       =   merge(DataPoint,loaded_data)
-            elseif data.Type=="Screenshot"
-                DataScreenshot  =   merge(DataScreenshot,loaded_data)
-            elseif data.Type=="Topography"
-                DataTopo        =   merge(DataTopo,loaded_data)
+            if data.Type == "Volume"
+                DataVol = merge(DataVol, loaded_data)
+            elseif data.Type == "Surface"
+                DataSurf = merge(DataSurf, loaded_data)
+            elseif data.Type == "Point"
+                DataPoint = merge(DataPoint, loaded_data)
+            elseif data.Type == "Screenshot"
+                DataScreenshot = merge(DataScreenshot, loaded_data)
+            elseif data.Type == "Topography"
+                DataTopo = merge(DataTopo, loaded_data)
             end
         end
     end
 
-    Data = (Volume=DataVol, Surface=DataSurf, Point=DataPoint, Screenshot=DataScreenshot, Topography=DataTopo)
+    Data = (Volume = DataVol, Surface = DataSurf, Point = DataPoint, Screenshot = DataScreenshot, Topography = DataTopo)
 
     return Data
 end
@@ -213,33 +225,43 @@ end
 
 This takes different volumetric datasets (specified in `VolData`) & merges them into a single one.
 You need to either provide the "reference" dataset within the NamedTuple (`dataset_preferred`), or the lat/lon/depth and dimensions of the new dataset.
+`VolData` must contain at least one dataset.
 
 """
-function combine_vol_data(VolData::NamedTuple; lat=nothing, lon=nothing, depth=nothing, dims=(100,100,100), dataset_preferred = 1)
+function combine_vol_data(VolData::NamedTuple; lat = nothing, lon = nothing, depth = nothing, dims = (100, 100, 100), dataset_preferred = 1)
+    isempty(VolData) && error("combine_vol_data requires at least one volumetric dataset; VolData is empty.")
 
     # Get dimensions of new Data_set
     i = dataset_preferred
-    if isnothing(lon);   lon   = extrema(VolData[i].lon.val);   end
-    if isnothing(lat);   lat   = extrema(VolData[i].lat.val);   end
-    if isnothing(depth); depth = extrema(VolData[i].depth.val); end
-    if isnothing(dims);  dims  = size(VolData[i].depth.val);    end
+    if isnothing(lon)
+        lon = extrema(VolData[i].lon.val)
+    end
+    if isnothing(lat)
+        lat = extrema(VolData[i].lat.val)
+    end
+    if isnothing(depth)
+        depth = extrema(VolData[i].depth.val)
+    end
+    if isnothing(dims)
+        dims = size(VolData[i].depth.val)
+    end
 
     # Create reference dataset
-    lon1D   = range(lon...,     dims[1])
-    lat1D   = range(lat...,     dims[2])
-    z1D     = range(depth...,   dims[3])
-    Lon,Lat,Z  =   xyz_grid(lon1D, lat1D, z1D);
-    DataSetRef =   GeoData(Lon, Lat, Z, (Temporary=Z,))
+    lon1D = range(lon..., dims[1])
+    lat1D = range(lat..., dims[2])
+    z1D = range(depth..., dims[3])
+    Lon, Lat, Z = xyz_grid(lon1D, lat1D, z1D)
+    DataSetRef = GeoData(Lon, Lat, Z, (Temporary = Z,))
 
     # Loop through all datasets
     DataSet_Names = String.(keys(VolData))
-    for (i,DataSet) in enumerate(VolData)
-        DataSet_interp  = interpolate_datafields(DataSet, Lon,Lat,Z)
-        names_fields    = String.(keys(DataSet_interp.fields))
-        for (j,name) in enumerate(names_fields)
-            name_new_field = DataSet_Names[i]*"_"*name # name of new field includes name of dataset
+    for (i, DataSet) in enumerate(VolData)
+        DataSet_interp = interpolate_datafields(DataSet, Lon, Lat, Z)
+        names_fields = String.(keys(DataSet_interp.fields))
+        for (j, name) in enumerate(names_fields)
+            name_new_field = DataSet_Names[i] * "_" * name # name of new field includes name of dataset
             # Note: we use ustrip here, and thereby remove the values, as the cross-section routine made problems
-            DataSetRef = addfield(DataSetRef,name_new_field, ustrip.(DataSet_interp.fields[j]))
+            DataSetRef = addfield(DataSetRef, name_new_field, ustrip.(DataSet_interp.fields[j]))
         end
     end
 
@@ -253,54 +275,121 @@ end
 """
     create_profile_volume!(Profile::ProfileData, VolData::AbstractGeneralGrid; DimsVolCross::NTuple=(100,100), Depth_extent=nothing)
 
-Creates a cross-section through a volumetric 3D dataset `VolData` with the data supplied in `Profile`. `Depth_extent` can be the minimum & maximum depth for vertical profiles
+Creates a cross-section through a volumetric 3D dataset `VolData` with the data supplied in `Profile`. `Depth_extent` can be the minimum & maximum depth for vertical profiles.
+
 """
-function create_profile_volume!(Profile::ProfileData, VolData::AbstractGeneralGrid; DimsVolCross::NTuple=(100,100), Depth_extent=nothing)
+function create_profile_volume!(Profile::ProfileData, VolData::AbstractGeneralGrid; DimsVolCross::NTuple = (100, 100), Depth_extent = nothing)
 
     if Profile.vertical
         # take a vertical cross section
-        cross_tmp = cross_section(VolData,dims=DimsVolCross, Start=Profile.start_lonlat,End=Profile.end_lonlat,Depth_extent=Depth_extent)        # create the cross section
+        cross_tmp = cross_section(VolData, dims = DimsVolCross, Start = Profile.start_lonlat, End = Profile.end_lonlat, Depth_extent = Depth_extent)        # create the cross section
 
         # flatten cross section and add this data to the structure
-        x_profile = flatten_cross_section(cross_tmp,Start=Profile.start_lonlat)
-        cross_tmp = addfield(cross_tmp,"x_profile",x_profile)
+        x_profile = flatten_cross_section(cross_tmp, Start = Profile.start_lonlat)
+        cross_tmp = addfield(cross_tmp, "x_profile", x_profile)
 
     else
         # take a horizontal cross section
-        cross_tmp = cross_section(VolData, Depth_level=Profile.depth, Interpolate=true, dims=DimsVolCross)
+        cross_tmp = cross_section(VolData, Depth_level = Profile.depth, Interpolate = true, dims = DimsVolCross)
     end
 
     Profile.VolData = cross_tmp # assign to Profile data structure
     return nothing
 end
 
+"""
+    create_profile_volume!(Profile::ProfileData, VolData::NamedTuple; DimsVolCross::NTuple=(100,100), Depth_extent=nothing)
+
+Creates a cross-section through a volumetric 3D dataset `VolData` with the data supplied in `Profile`. `Depth_extent` can be the minimum & maximum depth for vertical profiles. This function allows to pass the data as NamedTuples instead of a GeoData object.
+
+"""
+function create_profile_volume!(Profile::ProfileData, VolData::NamedTuple; DimsVolCross::NTuple = (100, 100), Depth_extent = nothing)
+
+    _isnodata(VolData) && return nothing # empty NamedTuple: nothing to intersect
+    for (name, data) in pairs(VolData)
+        data isa AbstractGeneralGrid || throw(ArgumentError("VolData.$name must be a GeoData/AbstractGeneralGrid, got $(typeof(data))"))
+    end
+
+    # The first dataset defines the profile grid; every other dataset is interpolated onto it.
+    if Profile.vertical
+        cross_tmp = cross_section(first(VolData), dims = DimsVolCross, Start = Profile.start_lonlat, End = Profile.end_lonlat, Depth_extent = Depth_extent)
+        shared = (FlatCrossSection = cross_tmp.fields.FlatCrossSection, x_profile = flatten_cross_section(cross_tmp, Start = Profile.start_lonlat))
+    else
+        cross_tmp = cross_section(first(VolData), Depth_level = Profile.depth, Interpolate = true, dims = DimsVolCross)
+        shared = (FlatCrossSection = cross_tmp.fields.FlatCrossSection,)
+    end
+    cross_add = GeoData(cross_tmp.lon.val, cross_tmp.lat.val, cross_tmp.depth.val, shared)
+
+    for (i, (name, data)) in enumerate(pairs(VolData))
+        cut = i == 1 ? cross_tmp : interpolate_datafields(data, cross_tmp.lon.val, cross_tmp.lat.val, cross_tmp.depth.val)
+        for field in keys(data.fields)
+            # ustrip: the cross-section routine has problems with units
+            cross_add = addfield(cross_add, "$(name)_$(field)", ustrip.(cut.fields[field]))
+        end
+    end
+    Profile.VolData = cross_add # assign to Profile data structure
+    return nothing
+end
+
+"""
+    create_profile_volume!(Profile::ProfileData, VolData; DimsVolCross::NTuple=(100,100), Depth_extent=nothing)
+
+Fallback that normalizes `VolData`: `nothing` and empty containers (`NamedTuple()`, `()`) are treated as "no volume data" and leave `Profile` unchanged.
+Any other unsupported type throws an `ArgumentError`.
+"""
+function create_profile_volume!(Profile::ProfileData, VolData; DimsVolCross::NTuple = (100, 100), Depth_extent = nothing)
+    _isnodata(VolData) && return nothing
+    throw(ArgumentError("VolData must be a GeoData/AbstractGeneralGrid, a NamedTuple of those, or nothing; got $(typeof(VolData))"))
+end
+
+### internal function to process screenshot data - contrary to the volume data, we here have to save lon/lat/depth pairs for every screenshot data set, so we create a NamedTuple of GeoData data sets
+function create_profile_screenshot!(Profile::ProfileData, DataSet::NamedTuple)
+    tmp = NamedTuple()             # initialize empty one
+    DataSetName = keys(DataSet)    # Names of the datasets
+
+    for idata in eachindex(DataSetName)
+        # load data set --> each data set is a single GeoData structure, so we'll only have to get the respective key to load the correct type
+        data_tmp = DataSet[DataSetName[idata]]
+        if Profile.vertical
+            x_profile = flatten_cross_section(data_tmp, Start = Profile.start_lonlat) # compute the distance along the profile
+            data_tmp = addfield(data_tmp, "x_profile", x_profile)
+
+            # add the data set as a NamedTuple
+            data_NT = NamedTuple{(DataSetName[idata],)}((data_tmp,))
+            tmp = merge(tmp, data_NT)
+        else
+            @warn "horizontal profiles not yet implemented, screenshot data set $(DataSetName[idata]) is not added to the profile"
+        end
+    end
+    Profile.ScreenshotData = tmp # assign to profile data structure
+    return
+end
 
 ### internal function to process surface data - contrary to the volume data, we here have to save lon/lat/depth pairs for every surface data set, so we create a NamedTuple of GeoData data sets
-function create_profile_surface!(Profile::ProfileData, DataSet::NamedTuple; DimsSurfCross=(100,))
+function create_profile_surface!(Profile::ProfileData, DataSet::NamedTuple; DimsSurfCross = (100,))
     num_datasets = length(DataSet)
 
     tmp = NamedTuple()             # initialize empty one
     DataSetName = keys(DataSet)    # Names of the datasets
-    for idata = 1:num_datasets
+    for idata in 1:num_datasets
 
         # load data set --> each data set is a single GeoData structure, so we'll only have to get the respective key to load the correct type
         data_tmp = DataSet[idata]
 
         if Profile.vertical
             # take a vertical cross section
-            data = cross_section_surface(data_tmp, dims=DimsSurfCross, Start=Profile.start_lonlat, End=Profile.end_lonlat)        # create the cross section
+            data = cross_section_surface(data_tmp, dims = DimsSurfCross, Start = Profile.start_lonlat, End = Profile.end_lonlat)        # create the cross section
 
             # flatten cross section and add this data to the structure
-            x_profile    = flatten_cross_section(data,Start=Profile.start_lonlat)
-            data        = addfield(data,"x_profile",x_profile)
+            x_profile = flatten_cross_section(data, Start = Profile.start_lonlat)
+            data = addfield(data, "x_profile", x_profile)
 
             # add the data set as a NamedTuple
-            data_NT     = NamedTuple{(DataSetName[idata],)}((data,))
-            tmp         = merge(tmp,data_NT)
+            data_NT = NamedTuple{(DataSetName[idata],)}((data,))
+            tmp = merge(tmp, data_NT)
 
         else
-            # we do not have this implemented
-            #error("horizontal profiles not yet implemented")
+            @warn "horizontal profiles not yet implemented, surface data set $(DataSetName[idata]) is not added to the profile"
         end
     end
 
@@ -309,41 +398,80 @@ function create_profile_surface!(Profile::ProfileData, DataSet::NamedTuple; Dims
 end
 
 
-### function to process point data - contrary to the volume data, we here have to save lon/lat/depth pairs for every point data set
-function create_profile_point!(Profile::ProfileData, DataSet::NamedTuple; section_width=50km)
+### internal function to process topography data - contrary to the volume data, we here have to save lon/lat/depth pairs for every surface data set, so we create a NamedTuple of GeoData data sets
+### this is essentially the same as create_profile_surface!, but we save the data in Profile.TopoData instead of Profile.SurfData
+function create_profile_topo!(Profile::ProfileData, DataSet::NamedTuple; DimsSurfCross = (100,))
     num_datasets = length(DataSet)
 
     tmp = NamedTuple()             # initialize empty one
     DataSetName = keys(DataSet)    # Names of the datasets
-    for idata = 1:num_datasets
+    for idata in 1:num_datasets
+
         # load data set --> each data set is a single GeoData structure, so we'll only have to get the respective key to load the correct type
         data_tmp = DataSet[idata]
 
         if Profile.vertical
             # take a vertical cross section
-            data    = cross_section_points(data_tmp, Start=Profile.start_lonlat, End=Profile.end_lonlat, section_width = section_width)        # create the cross section
+            data = cross_section_surface(data_tmp, dims = DimsSurfCross, Start = Profile.start_lonlat, End = Profile.end_lonlat)        # create the cross section
+
+            # flatten cross section and add this data to the structure
+            x_profile = flatten_cross_section(data, Start = Profile.start_lonlat)
+            data = addfield(data, "x_profile", x_profile)
+
+            # add the data set as a NamedTuple
+            data_NT = NamedTuple{(DataSetName[idata],)}((data,))
+            tmp = merge(tmp, data_NT)
+
+        else
+            # The intersection of topography with a horizontal profile is not implemented;
+            # the entire topography data is saved in Profile.TopoData, from which the user can extract the relevant part
+
+            @warn "horizontal profiles not yet implemented, saving entire topography data in Profile.TopoData"
+            tmp = merge(tmp, NamedTuple{(DataSetName[idata],)}((data_tmp,))) # add the entire topography data to the NamedTuple
+        end
+    end
+
+    Profile.TopoData = tmp # assign to profile data structure
+    return
+end
+
+
+### function to process point data - contrary to the volume data, we here have to save lon/lat/depth pairs for every point data set
+function create_profile_point!(Profile::ProfileData, DataSet::NamedTuple; section_width = 50km)
+    Profile.PointData = nothing   # stays nothing if no point falls into the profile
+    num_datasets = length(DataSet)
+
+    tmp = NamedTuple()             # initialize empty one
+    DataSetName = keys(DataSet)    # Names of the datasets
+    for idata in 1:num_datasets
+        # load data set --> each data set is a single GeoData structure, so we'll only have to get the respective key to load the correct type
+        data_tmp = DataSet[idata]
+
+        if Profile.vertical
+            # take a vertical cross section
+            data = cross_section_points(data_tmp, Start = Profile.start_lonlat, End = Profile.end_lonlat, section_width = section_width)        # create the cross section
 
             if isnothing(data)
                 # do nothing, as there is no data
             else
                 # flatten cross section and add this data to the structure
-                x_profile    = flatten_cross_section(data,Start=Profile.start_lonlat)
-                data        = addfield(data,"x_profile",x_profile)
+                x_profile = flatten_cross_section(data, Start = Profile.start_lonlat)
+                data = addfield(data, "x_profile", x_profile)
 
                 # add the data set as a NamedTuple
-                data_NT     = NamedTuple{(DataSetName[idata],)}((data,))
-                tmp         = merge(tmp,data_NT)
+                data_NT = NamedTuple{(DataSetName[idata],)}((data,))
+                tmp = merge(tmp, data_NT)
                 Profile.PointData = tmp # assign to profile data structure
             end
         else
             # take a horizontal cross section
-            data    = cross_section(data_tmp, Depth_level=Profile.depth, section_width = section_width)        # create the cross section
+            data = cross_section(data_tmp, Depth_level = Profile.depth, section_width = section_width)        # create the cross section
             if isnothing(data)
                 # do nothing, as there is no data
             else
                 # add the data set as a NamedTuple
-                data_NT     = NamedTuple{(DataSetName[idata],)}((data,))
-                tmp         = merge(tmp,data_NT)
+                data_NT = NamedTuple{(DataSetName[idata],)}((data,))
+                tmp = merge(tmp, data_NT)
                 Profile.PointData = tmp # assign to profile data structure
             end
         end
@@ -354,20 +482,30 @@ end
 
 
 """
-    extract_ProfileData!(Profile::ProfileData,VolData::GeoData, SurfData::NamedTuple, PointData::NamedTuple; DimsVolCross=(100,100),Depth_extent=nothing,DimsSurfCross=(100,),section_width=50)
+    extract_ProfileData!(Profile::ProfileData, VolData=nothing, SurfData=nothing, PointData=nothing; DimsVolCross=(100,100), Depth_extent=nothing, DimsSurfCross=(100,), section_width=50km, ScreenshotData=nothing, TopoData=nothing)
 
-Extracts data along a vertical or horizontal profile
+Extracts data along a vertical or horizontal profile. `VolData` can be a `GeoData`/`AbstractGeneralGrid` or a `NamedTuple` of those; the other data sets are `NamedTuple`s.
+Any data argument can be `nothing` or empty (`NamedTuple()` or `()`), in which case it is skipped.
 """
-function extract_ProfileData!(Profile::ProfileData,VolData::Union{Nothing,GeoData}=nothing, SurfData::NamedTuple=NamedTuple(), PointData::NamedTuple=NamedTuple(); DimsVolCross=(100,100),Depth_extent=nothing,DimsSurfCross=(100,),section_width=50km)
+function extract_ProfileData!(Profile::ProfileData, VolData = nothing, SurfData = nothing, PointData = nothing; DimsVolCross = (100, 100), Depth_extent = nothing, DimsSurfCross = (100,), section_width = 50km, ScreenshotData = nothing, TopoData = nothing)
 
-    if !isnothing(VolData)
-        create_profile_volume!(Profile, VolData; DimsVolCross=DimsVolCross, Depth_extent=Depth_extent)
+    Profile.vertical && Profile.start_lonlat == Profile.end_lonlat && error("Profile has zero length")
+    create_profile_volume!(Profile, VolData; DimsVolCross = DimsVolCross, Depth_extent = Depth_extent)
+    create_profile_surface!(Profile, _as_namedtuple(SurfData), DimsSurfCross = DimsSurfCross)
+    create_profile_point!(Profile, _as_namedtuple(PointData), section_width = section_width)
+    if !_isnodata(TopoData)
+        create_profile_topo!(Profile, TopoData, DimsSurfCross = 5 .* DimsSurfCross) # we use a larger number of points for the topography, as it is often more detailed than the surface data
     end
-    create_profile_surface!(Profile, SurfData, DimsSurfCross=DimsSurfCross)
-    create_profile_point!(Profile, PointData, section_width=section_width)
-
+    if !_isnodata(ScreenshotData)
+        create_profile_screenshot!(Profile, ScreenshotData)
+    end
     return nothing
 end
+
+# helpers: treat `nothing` and empty containers (NamedTuple(), ()) as "no data"
+_isnodata(x) = isnothing(x) || (x isa Union{Tuple, NamedTuple} && isempty(x))
+_as_namedtuple(x) = _isnodata(x) ? NamedTuple() : x
+
 
 """
 This reads the picked profiles from disk and returns a vector of ProfileData
@@ -375,34 +513,54 @@ This reads the picked profiles from disk and returns a vector of ProfileData
 function read_picked_profiles(ProfileCoordFile::String)
 
     profiles = Vector{ProfileData}()
-    profile_data = readdlm(ProfileCoordFile,skipstart=1,',')
+    profile_data = readdlm(ProfileCoordFile, skipstart = 1, ',')
+    profile_data = profile_data[sortperm(profile_data[:, 1]), :]   # order by the Num column
 
-    for i=1:size(profile_data,1)
-        start_lonlat = (profile_data[i,2:3]...,)
-        end_lonlat   = (profile_data[i,4:5]...,)
-        profile      = ProfileData(start_lonlat=start_lonlat, end_lonlat=end_lonlat)
-        push!(profiles,profile)
+    # check the number of columns in the profile data
+    if size(profile_data, 2) == 2
+        # we have horizontal profiles only, so we only have the depth in the second column
+        for i in 1:size(profile_data, 1)
+            depth = profile_data[i, 2]
+            profile = ProfileData(depth = depth)
+            push!(profiles, profile)
+        end
+    elseif size(profile_data, 2) == 5
+        # we have mixed horizontal/vertical profiles or vertical profiles only
+        for i in 1:size(profile_data, 1)
+            # check whether the current profile is horizontal or vertical
+            if all(isempty.(profile_data[i, 3:5])) # there are only two entries: profile number and depth of the profile, so this is a horizontal profile
+                depth = profile_data[i, 2]
+                profile = ProfileData(depth = depth)
+                push!(profiles, profile)
+            elseif !any(isempty.(profile_data[i, 2:5])) # there are five entries: profile number, start lon/lat, end lon/lat, so this is a vertical profile
+                start_lonlat = (profile_data[i, 2:3]...,)
+                end_lonlat = (profile_data[i, 4:5]...,)
+                profile = ProfileData(start_lonlat = start_lonlat, end_lonlat = end_lonlat)
+                push!(profiles, profile)
+            else
+                error("ProfileCoordFile should have either 2 columns (for horizontal profiles) or 5 columns (for vertical profiles).")
+            end
+        end
+    else
+        error("ProfileCoordFile should have either 2 columns (for horizontal profiles) or 5 columns (for vertical profiles).")
     end
 
     return profiles
 end
 
-# this is mostly for backwards compatibility
 """
     extract_ProfileData(ProfileCoordFile::String,ProfileNumber::Int64,DataSetFile::String; DimsVolCross=(100,100),DepthVol=nothing,DimsSurfCross=(100,),WidthPointProfile=50km)
 
-This is a convenience function (mostly for backwards compatibility with the MATLAB GUI) that loads the data from file & projects it onto a profile
+This is a convenience function (used by the MATLAB GUI) that loads the data from file & projects it onto a profile.
+The first volumetric dataset is cut along the profile and the others are interpolated at its points, with fields named `<dataset>_<field>`;
+surface, point, screenshot and topography datasets are projected as well.
+If the dataset file lists no volumetric dataset, `VolData` of the returned profile remains `nothing`.
 """
-function extract_ProfileData(ProfileCoordFile::String,ProfileNumber::Int64,DataSetFile::String; DimsVolCross=(100,100),DepthVol=nothing,DimsSurfCross=(100,),WidthPointProfile=50km)
+function extract_ProfileData(ProfileCoordFile::String, ProfileNumber::Int64, DataSetFile::String; DimsVolCross = (100, 100), DepthVol = nothing, DimsSurfCross = (100,), WidthPointProfile = 50km)
 
     # read profile
     profile_list = read_picked_profiles(ProfileCoordFile)
     profile = profile_list[ProfileNumber]
-
-    println("lon start ",   profile.start_lonlat[1])
-    println("lat start ",   profile.start_lonlat[2])
-    println("lon end ",     profile.end_lonlat[1])
-    println("lat end ",     profile.end_lonlat[2])
 
     # read all datasets:
     Datasets_all = load_dataset_file(DataSetFile)
@@ -410,88 +568,13 @@ function extract_ProfileData(ProfileCoordFile::String,ProfileNumber::Int64,DataS
     # load all Data
     VolData, SurfData, PointData, ScreenshotData, TopoData = load_GMG(Datasets_all)
 
-    # merge VolData:
-    VolData_combined = combine_vol_data(VolData)
-
-    # project data onto profile:
-    extract_ProfileData!(profile, VolData_combined, SurfData, PointData,
-                        DimsVolCross=DimsVolCross, DimsSurfCross=DimsSurfCross,
-                        Depth_extent=DepthVol, section_width=WidthPointProfile)
+    # project data onto profile; the volumes are interpolated at the profile points only, without merging them first
+    extract_ProfileData!(
+        profile, VolData, SurfData, PointData;
+        DimsVolCross = DimsVolCross, DimsSurfCross = DimsSurfCross,
+        Depth_extent = DepthVol, section_width = WidthPointProfile,
+        ScreenshotData, TopoData
+    )
 
     return profile
 end
-
-
-#=
-
-# Boris: I don't know exactly in which format you have your current files;
-### wrapper function to extract data for a single profile
-function extract_ProfileData(ProfileCoordFile,ProfileNumber,DataSetName,DataSetFile,DataSetType,DimsVolCross,DepthVol,DimsSurfCross,WidthPointProfile)
-
-    # start and end points are saved in a text file
-    profile_data = readdlm(ProfileCoordFile,skipstart=1,',')
-
-    NUM = profile_data[ProfileNumber,1]
-    LON_START = profile_data[ProfileNumber,2]
-    LAT_START = profile_data[ProfileNumber,3]
-    LON_END   = profile_data[ProfileNumber,4]
-    LAT_END   = profile_data[ProfileNumber,5]
-
-    println("lon start ",LON_START)
-    println("lat start ",LAT_START)
-    println("lon end ",LON_END)
-    println("lat end ",LAT_END)
-
-    # create the cross section data set with the given lat and lon data (rest will be added later)
-    Profile = ProfileData(start_lonlat=(LON_START,LAT_START),end_lonlat=(LON_END,LAT_END))
-
-    # Determine the number of volume, surface and point data sets
-    ind_vol    = findall( x -> x .== "Volume", DataSetType)
-    ind_surf   = findall( x -> x .== "Surface", DataSetType)
-    ind_point  = findall( x -> x .== "Point", DataSetType)
-
-    # extract volume data
-    create_profile_volume!(Profile,DataSetName[ind_vol],DataSetFile[ind_vol],DimsVolCross,DepthVol)
-
-    # extract surface data
-    create_profile_surface!(Profile,DataSetName[ind_surf],DataSetFile[ind_surf],DimsSurfCross)
-
-    # extract point data
-    create_profile_point!(Profile,DataSetName[ind_point],DataSetFile[ind_point],WidthPointProfile)
-
-    return Profile
-end
-
-### wrapper function to read the profile numbers+coordinates from a text file, the dataset names+locations+types from another text file
-### once this is done, the different datasets are projected onto the profiles
-
-### currently, the function is quite slow, as the different data sets are reloaded for each profile.
-### a faster way would be to load one data set and create the profiles from it and then move on to the next one. However, this would require to hold all the profile data in memory, which may be a bit much...
-
-function create_ProfileData(file_profiles,file_datasets;Depth_extent=(-300,0),DimsVolCross=(500,300),DimsSurfCross = (100,),WidthPointProfile = 20km)
-    # get the number of profiles
-    profile_data = readdlm(file_profiles,skipstart=1,',')
-    NUM          = convert.(Int,profile_data[:,1]);
-
-    ProfileNumber = NUM; # profile number, can also be a sequence of numbers
-
-    # get dataset info
-    datasets = readdlm(file_datasets,',',skipstart =1); # read information on datasets to be used from text file
-
-    DataSetName = rstrip.(datasets[:,1]);
-    DataSetFile = rstrip.(datasets[:,2]);
-    DataSetType = rstrip.(datasets[:,3]);
-
-    for iprofile = 1:length(ProfileNumber)
-
-        # 2. process the profiles
-        ExtractedData = extract_ProfileData(file_profiles,ProfileNumber[iprofile],DataSetName,DataSetFile,DataSetType,DimsVolCross,Depth_extent,DimsSurfCross,WidthPointProfile)
-
-        # 3. save data as JLD2
-        fn = "Profile"*string(ProfileNumber[iprofile])
-        jldsave(fn*".jld2";ExtractedData)
-
-    end
-
-end
-=#

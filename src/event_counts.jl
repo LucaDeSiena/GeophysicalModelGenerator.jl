@@ -7,21 +7,21 @@ export point_to_nearest_grid, countmap
     Grid_counts = point_to_nearest_grid(Point::CartData, Grid::CartData; radius_factor=1)
 
 Uses nearest neighbour interpolation to count how many points (given by `Point`) are in the vicinity of a 3D `Grid`. 
-The search radius is `R=radius_factor*(Δx² + Δy² + Δz²)^(1/3)`
+The search radius is `R = radius_factor * sqrt(Δx² + Δy² + Δz²)`, `radius_factor` times the diagonal of a grid cell
 
 `Point` should have 1D coordinate vectors
 
 `Grid_counts` is `Grid` but with an additional field `Count` that has the number of hits
 """
-function point_to_nearest_grid(Point::CartData, Grid::CartData; radius_factor=1)
+function point_to_nearest_grid(Point::CartData, Grid::CartData; radius_factor = 1)
 
     @assert length(size(Point.x)) == 1
 
     # call routine
-    Count = point_to_nearest_grid(NumValue(Point.x),NumValue(Point.y), NumValue(Point.z), NumValue(Grid.x),NumValue(Grid.y),NumValue(Grid.z); radius_factor=radius_factor)
+    Count = point_to_nearest_grid(NumValue(Point.x), NumValue(Point.y), NumValue(Point.z), NumValue(Grid.x), NumValue(Grid.y), NumValue(Grid.z); radius_factor = radius_factor)
 
     # return CartGrid with added field
-    return  addfield(Grid,"Count",Count);
+    return addfield(Grid, "Count", Count)
 end
 
 
@@ -29,89 +29,89 @@ end
     Grid_counts = point_to_nearest_grid(pt_x,pt_y,pt_z, Grid::CartData; radius_factor=1)
 
 Uses nearest neighbour interpolation to count how many points (given by `pt_x`,`pt_y`,`pt_z` coordinate vectors) are in the 
-vicinity of 3D `CartGrid` specified by `Grid`. The search radius is `R=radius_factor*(Δx² + Δy² + Δz²)^(1/3)`
+vicinity of 3D `CartGrid` specified by `Grid`. The search radius is `R = radius_factor * sqrt(Δx² + Δy² + Δz²)`, `radius_factor` times the diagonal of a grid cell
 
 `Grid_counts` is `Grid` but with an additional field `Count` that has the number of hits
 """
-function point_to_nearest_grid(pt_x,pt_y,pt_z, Grid::CartData; radius_factor=1)
+function point_to_nearest_grid(pt_x, pt_y, pt_z, Grid::CartData; radius_factor = 1)
 
     # call routine
-    Count = point_to_nearest_grid(pt_x,pt_y,pt_z, NumValue(Grid.x),NumValue(Grid.y),NumValue(Grid.z); radius_factor=radius_factor)
+    Count = point_to_nearest_grid(pt_x, pt_y, pt_z, NumValue(Grid.x), NumValue(Grid.y), NumValue(Grid.z); radius_factor = radius_factor)
 
     # return CartGrid with added field
-    return  addfield(Grid,"Count",Count);
+    return addfield(Grid, "Count", Count)
 end
 
 
 """
     Grid_counts = point_to_nearest_grid(Point::GeoData, Grid::GeoData; radius_factor=1)
 
-Uses nearest neighbour interpolation to count how many points (given by `Point`) are in the vicinity of a 3D `Grid`. 
-The search radius is `R=radius_factor*(Δx² + Δy² + Δz²)^(1/3)`
+Uses nearest neighbour interpolation to count how many points (given by `Point`) are in the vicinity of a 3D `Grid`.
+Distances are measured in km, in Earth-centered Cartesian (ECEF, WGS84) coordinates.
+The search radius is `radius_factor` times the diagonal of the first grid cell, computed from the lengths of its three edges
 
 `Point` should have 1D coordinate vectors
 
 `Grid_counts` is `Grid` but with an additional field `Count` that has the number of hits
 """
-function point_to_nearest_grid(Point::GeoData, Grid::GeoData; radius_factor=1)
+function point_to_nearest_grid(Point::GeoData, Grid::GeoData; radius_factor = 1)
 
     @assert length(size(Point.lon)) == 1
 
-    # call routine
-    Count = point_to_nearest_grid(NumValue(Point.lon),NumValue(Point.lat), NumValue(Point.depth), NumValue(Grid.lon),NumValue(Grid.lat),NumValue(Grid.depth); radius_factor=radius_factor)
-
-    # return CartGrid with added field
-    return  addfield(Grid,"Count",Count);
+    return point_to_nearest_grid(NumValue(Point.lon), NumValue(Point.lat), NumValue(Point.depth), Grid; radius_factor)
 end
 
 
 """
-    Grid_counts = point_to_nearest_grid(pt_x,pt_y,pt_z, Grid::GeoData; radius_factor=1)
+    Grid_counts = point_to_nearest_grid(pt_lon,pt_lat,pt_depth, Grid::GeoData; radius_factor=1)
 
-Uses nearest neighbour interpolation to count how many points (given by `pt_x`,`pt_y`,`pt_z` coordinate vectors) are in the 
-vicinity of 3D `GeoData` specified by `Grid`. The search radius is `R=radius_factor*(Δx² + Δy² + Δz²)^(1/3)`
+Uses nearest neighbour interpolation to count how many points (given by longitude `pt_lon` and latitude `pt_lat` in degrees and depth `pt_depth` in km)
+are in the vicinity of 3D `GeoData` specified by `Grid`.
+Distances are measured in km, in Earth-centered Cartesian (ECEF, WGS84) coordinates.
+The search radius is `radius_factor` times the diagonal of the first grid cell, computed from the lengths of its three edges
 
 `Grid_counts` is `Grid` but with an additional field `Count` that has the number of hits
 """
-function point_to_nearest_grid(pt_x,pt_y,pt_z, Grid::GeoData; radius_factor=1)
+function point_to_nearest_grid(pt_lon, pt_lat, pt_depth, Grid::GeoData; radius_factor = 1)
 
     # call routine
-    Count = point_to_nearest_grid(pt_x,pt_y,pt_z, NumValue(Grid.lon),NumValue(Grid.lat),NumValue(Grid.depth); radius_factor=radius_factor)
+    Count = point_to_nearest_grid(ecef_km(pt_lon, pt_lat, pt_depth)..., ecef_km(NumValue(Grid.lon), NumValue(Grid.lat), NumValue(Grid.depth))...; radius_factor)
 
-    # return CartGrid with added field
-    return  addfield(Grid,"Count",Count);
+    # return GeoData with added field
+    return addfield(Grid, "Count", Count)
+end
+
+# Earth-centered Cartesian (ECEF, WGS84) coordinates in km of lon (°), lat (°), depth (km)
+function ecef_km(lon, lat, depth)
+    xyz = ECEF.(LLA.(lat, lon, 1000 .* depth), Ref(wgs84))
+    return getfield.(xyz, :x) ./ 1000, getfield.(xyz, :y) ./ 1000, getfield.(xyz, :z) ./ 1000
 end
 
 """
     count = point_to_nearest_grid(pt_x,pt_y,pt_z, X,Y,Z; radius_factor=1)
 
 This uses nearest neighbour interpolation to count how many points (given by `pt_x`,`pt_y`,`pt_z` coordinate vectors) are in the 
-vicinity of 3D grid point specified by `X`,`Y`,`Z` 3D coordinate arrays, with regular spacing `(Δx,Δy,Δz)`.
-The search radius is `R=radius_factor*(Δx² + Δy² + Δz²)^(1/3)`
+vicinity of 3D grid point specified by `X`,`Y`,`Z` 3D coordinate arrays.
+The search radius is `R = radius_factor * sqrt(Δx² + Δy² + Δz²)`, `radius_factor` times the diagonal of the first grid cell,
+where `Δx`, `Δy` and `Δz` are the lengths of its edges along the three grid directions (zero along a direction in which the grid has a single point).
 
 """
-function point_to_nearest_grid(pt_x,pt_y,pt_z, X,Y,Z; radius_factor=1)
-    
-    data = zeros(3,length(pt_x));
-    data[1,:],data[2,:],data[3,:] = pt_x[:], pt_y[:], pt_z[:]
-    tree = BallTree(data)                               # Generate tree with EQ data
-    
-    # Grid spacing
-    Δx,Δy,Δz = X[2,1,1]-X[1], Y[1,2,1]-Y[1], Z[1,1,2]-Z[1]
+function point_to_nearest_grid(pt_x, pt_y, pt_z, X, Y, Z; radius_factor = 1)
 
-    points     = zeros(3,length(X));
-    points[1,:],points[2,:],points[3,:] = X[:], Y[:], Z[:]
- 
-    radius  =   radius_factor*(Δx^2 + Δy^2 + Δz^2)^(1/3)  # search radius
-    idxs    =   inrange(tree, points, radius)           # find points (NearestNeighbors package)
-    le      =   length.(idxs)                           # number of points
+    tree = KDTree([SVector{3, Float64}(p) for p in zip(pt_x, pt_y, pt_z)])
 
-    count = zeros(Int64,size(X));
-    for i in eachindex(X)
-        count[i] = le[i]
+    # Edge lengths of the first grid cell, measured along the grid directions, so that grids
+    # that are not aligned with the coordinate axes (such as ECEF coordinates) also work
+    I0 = first(CartesianIndices(X))
+    function edge(dim)
+        size(X, dim) == 1 && return 0.0                  # the grid is flat in this direction
+        I = I0 + CartesianIndex(ntuple(==(dim), 3))
+        return sqrt((X[I] - X[I0])^2 + (Y[I] - Y[I0])^2 + (Z[I] - Z[I0])^2)
     end
+    Δx, Δy, Δz = edge(1), edge(2), edge(3)
 
-    return count
+    radius = radius_factor * sqrt(Δx^2 + Δy^2 + Δz^2)  # search radius
+    return map((x, y, z) -> inrangecount(tree, SVector{3, Float64}(x, y, z), radius), X, Y, Z)
 end
 
 """
@@ -143,33 +143,33 @@ GeoData
 ```julia
 
 """
-function countmap(DataSet::GeoData,field::String,stepslon::Int64,stepslat::Int64)
+function countmap(DataSet::GeoData, field::String, stepslon::Int64, stepslat::Int64)
 
-    lon      = unique(DataSet.lon.val)
-    lat      = unique(DataSet.lat.val)
+    lon = unique(DataSet.lon.val)
+    lat = unique(DataSet.lat.val)
 
     # create new lon/lat arrays which hold the boundaries of the control areas
-    lonstep  = LinRange(lon[1],lon[end],stepslon)
-    latstep  = LinRange(lat[1],lat[end],stepslat)
-    dlon     = abs(lonstep[2]-lonstep[1])
-    dlat     = abs(latstep[2]-latstep[1])
-    loncen   = lonstep[1]+dlon/2:dlon:lonstep[end]-dlon/2
-    latcen   = latstep[1]+dlat/2:dlat:latstep[end]-dlat/2
-    countmap = zeros(length(loncen),length(latcen))
+    lonstep = LinRange(lon[1], lon[end], stepslon)
+    latstep = LinRange(lat[1], lat[end], stepslat)
+    dlon = abs(lonstep[2] - lonstep[1])
+    dlat = abs(latstep[2] - latstep[1])
+    loncen = (lonstep[1] + dlon / 2):dlon:(lonstep[end] - dlon / 2)
+    latcen = (latstep[1] + dlat / 2):dlat:(latstep[end] - dlat / 2)
+    countmap = zeros(length(loncen), length(latcen))
 
-    expr =   Meta.parse(field)
-    if !haskey(DataSet.fields,expr[1])
+    expr = Meta.parse(field)
+    if !haskey(DataSet.fields, expr[1])
         error("The GeoData set does not have the field: $(expr[1])")
     end
 
     # count the ones in every control area
     for i in eachindex(loncen)
         for j in eachindex(latcen)
-            indi          = findall((lon .>= lonstep[i]) .& (lon .<= lonstep[i+1]))
-            indj          = findall((lat .>= latstep[j]) .& (lat .<= latstep[j+1]))
-            dataint       = DataSet.fields[expr[1]][indi,indj,1]
-            count         = sum(dataint)
-            countmap[i,j] = count
+            indi = findall((lon .>= lonstep[i]) .& (lon .<= lonstep[i + 1]))
+            indj = findall((lat .>= latstep[j]) .& (lat .<= latstep[j + 1]))
+            dataint = DataSet.fields[expr[1]][indi, indj, 1]
+            count = sum(dataint)
+            countmap[i, j] = count
         end
     end
 
@@ -178,9 +178,9 @@ function countmap(DataSet::GeoData,field::String,stepslon::Int64,stepslat::Int64
     countmap = countmap ./ maxcount
 
     # create new GeoData
-    Lon3D,Lat3D, Data = lonlatdepth_grid(loncen,latcen,0);
-    Data[:,:,1]       .= countmap
-    DatasetcountMap   = GeoData(Lon3D,Lat3D,Data,(countmap=Data,))
+    Lon3D, Lat3D, Data = lonlatdepth_grid(loncen, latcen, 0)
+    Data[:, :, 1] .= countmap
+    DatasetcountMap = GeoData(Lon3D, Lat3D, Data, (countmap = Data,))
 
     return DatasetcountMap
 end

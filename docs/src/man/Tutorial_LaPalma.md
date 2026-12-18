@@ -14,24 +14,24 @@ We will use two types of data to create the model
  1) Topography
  2) Earthquake locations
 
-We start with loading the required packages, which includes `GMT` to download topography (an optional dependency for `GeophysicalModelGenerator`)
+We start with loading the required packages, which includes `DelimitedFiles` to read the seismicity
 
 ```julia
-using GeophysicalModelGenerator, GMT, DelimitedFiles
+using GeophysicalModelGenerator, DelimitedFiles
 ```
 
-We will use GMT to download the topography with:
+We download the topography with:
 
 ```julia
 Topo = import_topo(lon = [-18.2, -17.5], lat=[28.4, 29.0], file="@earth_relief_15s")
 ```
 
 Next, lets load the seismicity. The earthquake data is available on [https://www.ign.es/web/ign/portal/vlc-catalogo](https://www.ign.es/web/ign/portal/vlc-catalogo).
-We have filtered them and prepared a file with earthquake locations up to early November 2021 (from january 2021).
+We have filtered them and prepared a file with earthquake locations up to early November 2021 (from January 2021).
 Download that:
 
 ```julia
-#download_data("","EQ_events_all_info5_LaPalma_2021.dat")
+download_data("https://zenodo.org/records/10738510/files/EQ_events_all_info5_LaPalma_2021.dat","EQ_events_all_info5_LaPalma_2021.dat")
 data_EQ = readdlm("EQ_events_all_info5_LaPalma_2021.dat")
 ```
 
@@ -60,7 +60,7 @@ write_paraview(Topo,"Topo")
 ![LaPalma_EQTopo_GeoData](../assets/img/TopoEQs_LaPalma_GeoData.png)
 Note that this data is in geographic coordinates, which makes it non-trivial to create slices through the data (see coordinate axis in the plot, where `z` is *not* pointing upwards).
 
-## 2. Convert data to cartesian coordinates
+## 2. Convert data to Cartesian coordinates
 In order to create model setups, it is helpful to first transfer the data to Cartesian.
 This requires us to first determine a *projection point*, that is fixed. Often, it is helpful to use the center of the topography for this. In the present example, we will center the model around La Palma itself:
 
@@ -68,20 +68,19 @@ This requires us to first determine a *projection point*, that is fixed. Often, 
 proj = ProjectionPoint(Lon=-17.84, Lat=28.56)
 ```
 
-Once this is done you can convert the topographic data to the cartesian reference frame
+Once this is done you can convert the topographic data to the Cartesian reference frame
 
 ```julia
 EQ_cart   = convert2CartData(data_all_EQ, proj);
 Topo_cart = convert2CartData(Topo, proj)
 ```
 
-It is important to realize that the cartesian coordinates of the topographic grid is no longer strictly orthogonal after this conversion. You don't notice that in the current example, as the model domain is rather small.
+It is important to realize that the Cartesian coordinates of the topographic grid is no longer strictly orthogonal after this conversion. You don't notice that in the current example, as the model domain is rather small.
 In other cases, however, this is quite substantial (e.g., India-Asia collision zone).
 LaMEM needs an orthogonal grid of topography, which we can create with:
 
 ```julia
 Topo_model = CartData(xyz_grid(-35:.1:30,-15:.2:45,0));
-nothing #hide
 ```
 
 In a next step, the routine `project_CartData` projects a `GeoData` structure to a `CartData` struct
@@ -151,8 +150,3 @@ write_paraview(Grid_3D,"Grid_3D")
 
 The paraview statefile `/tutorials/LaPalma.pvsm` can be used to reproduce the following plot:
 ![LaPalma_Tutorial](../assets/img/Tutorial_LaPalma.png)
-
----
-
-*This page was generated using [Literate.jl](https://github.com/fredrikekre/Literate.jl).*
-

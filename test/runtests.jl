@@ -1,83 +1,33 @@
 using GeophysicalModelGenerator
-using Test
+using ParallelTestRunner
 
-@testset "Data import.jl" begin
-    include("test_data_import.jl")
-end
-@testset "Data types.jl" begin
-    include("test_data_types.jl")
-end
-@testset "Paraview" begin
-    include("test_paraview.jl")
-end
-@testset "Paraview collection" begin
-    include("test_paraview_collection.jl")
-end
-@testset "Gravity model" begin
-    include("test_voxel_gravity.jl")
-end
-@testset "Nearest points" begin
-    include("test_nearest_points.jl")
-end
-@testset "Utils" begin
-    include("test_utils.jl")
-end
-@testset "Transformations" begin
-    include("test_transformation.jl")
-end
-@testset "Surfaces" begin
-    include("test_surfaces.jl")
+# Download the topography tiles the tests need *before* spawning the parallel
+# workers, so they are served from the tile cache instead of being downloaded
+# concurrently (which the GMT data server throttles). This is the only place
+# that downloads topography; see topo_prefetch.jl.
+include("topo_prefetch.jl")
+
+testsuite = find_tests(@__DIR__)
+# Not a test file, only a helper
+delete!(testsuite, "topo_prefetch")
+
+# Add `using GeophysicalModelGenerator` to each test
+for (name, expr) in testsuite
+    if name != "test_tutorials" # Tutorials are standalone
+        testsuite[name] = quote
+            using GeophysicalModelGenerator
+            $expr
+        end
+    end
 end
 
-@testset "LaMEM" begin
-    include("test_lamem.jl")
+try
+    ParallelTestRunner.runtests(GeophysicalModelGenerator, ARGS; testsuite)
+finally
+    # Cleanup
+    foreach(f -> rm(joinpath(@__DIR__, f)), filter(endswith(".vts"), readdir(@__DIR__)))
+    foreach(f -> rm(joinpath(@__DIR__, f)), filter(endswith(".vtu"), readdir(@__DIR__)))
+    if isdir(joinpath(@__DIR__, "markers"))
+        rm(joinpath(@__DIR__, "markers"), recursive = true)
+    end
 end
-
-@testset "pTatin" begin
-    include("test_pTatin_IO.jl")
-end
-
-@testset "SetupGeometry" begin
-    include("test_setup_geometry.jl")
-end
-
-@testset "STL" begin
-    include("test_stl.jl")
-end
-
-@testset "IO" begin
-    include("test_IO.jl")
-end
-
-@testset "ProfileProcessing" begin
-    include("test_ProfileProcessing.jl")
-end
-
-@testset "GMT integration" begin
-    include("test_GMT.jl")
-end
-
-@testset "Gmsh integration" begin
-    include("test_Gmsh.jl")
-end
-
-@testset "Event counts" begin
-    include("test_event_counts.jl")
-end
-@testset "Create movie" begin
-    include("test_create_movie.jl")
-end
-
-@testset "Sea level" begin
-    include("test_sea_level.jl")
-end
-
-
-@testset "Waterflow" begin
-    include("test_WaterFlow.jl")
-end
-
-# Cleanup
-foreach(rm, filter(endswith(".vts"), readdir()))
-foreach(rm, filter(endswith(".vtu"), readdir()))
-rm("./markers/",recursive=true)

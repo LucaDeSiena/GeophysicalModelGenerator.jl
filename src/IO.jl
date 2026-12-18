@@ -15,18 +15,18 @@ julia> Data_set    =   GeophysicalModelGenerator.GeoData(Lon3D,Lat3D,Depth3D,(Da
 julia> save_GMG("test",Data_set)
 ```
 """
-function save_GMG(filename::String, data::Union{GeoData, CartData, UTMData}; dir=pwd())
-    file_ext = joinpath(dir,filename*".jld2")
+function save_GMG(filename::String, data::Union{GeoData, CartData, UTMData}; dir = pwd())
+    file_ext = joinpath(dir, filename * ".jld2")
     jldsave(file_ext; data)
 
     return nothing
-end 
+end
 
 """
     load_GMG(filename::String, dir=pwd(); maxattempts=5)
 
 Loads a `GeoData`/`CartData`/`UTMData` data set from jld2 file `filename`
-Note: the `filename` can also be a remote `url`, in which case we first download that file to a temporary directory before opening it.
+Note: the `filename` can also be a remote `url`, in which case the file is downloaded to a temporary file, loaded and the temporary file removed again.
 We make `maxattempts` attempts to download it before giving up.
 
 Example 1 - Load local file
@@ -57,34 +57,34 @@ GeoData
 ```
 
 """
-function load_GMG(filename::String, dir=pwd(); maxattempts=5)
-
-    local_filename = "download_GMG_temp.jld2"
-    if contains(filename,"http")
-        file_ext = download_data(filename, local_filename, dir=dir, maxattempts=maxattempts)
-    else
-        # local file
-        file_ext = joinpath(dir,filename*".jld2")
+function load_GMG(filename::String, dir = pwd(); maxattempts = 5)
+    if is_url(filename)
+        tmp = tempname() * ".jld2"
+        try
+            download_data(filename, tmp; maxattempts)
+            return load_object(tmp)
+        finally
+            rm(tmp; force = true)
+        end
     end
+    return load_object(joinpath(dir, filename * ".jld2"))
+end
 
-    # load data:
-    data =  load_object(file_ext)
+is_url(name::AbstractString) = startswith(name, r"(https?|file)://")
 
-    # remove local temporary file
-    if contains(filename,"http")
-        rm(local_filename)
-    end
-
-    return data
-end 
-
-
+# Rejects empty files and the HTML error pages that servers deliver with status 200. Bytes outside
+# ASCII, which cannot start an HTML page, are replaced so that binary files can be compared as text.
+function is_data_file(file::AbstractString)
+    head = lowercase(String(map(b -> b < 0x80 ? b : UInt8('?'), open(io -> read(io, 15), file))))
+    return !isempty(head) && !startswith(head, "<!doctype html") && !startswith(head, "<html")
+end
 
 
 """
     download_data(url::String, local_filename="temp.dat"; dir=pwd(), maxattempts=5 )
 
 Downloads a remote dataset with name `url` from a remote location and saves it to the current directory.
+The destination is replaced only by a download that is not empty and not an HTML page.
 If download fails, we make `maxattempts` attempts before giving up.
 
 Example
@@ -96,28 +96,23 @@ julia> download_data(url)
 ```
 
 """
-function download_data(url::String, local_filename="temp.dat"; dir=pwd(), maxattempts=5)
+function download_data(url::String, local_filename = "temp.dat"; dir = pwd(), maxattempts = 5)
 
-    if !contains(url,"http")
-        @warn "the url does not contain http; please double check that it worked"
+    if !is_url(url)
+        @warn "the url does not start with http(s):// or file://"
     end
 
-    #download remote file to a local temporary directory
-    file_ext = [];
-    attempt = 0
-    while attempt<maxattempts
-      try
-        file_ext = Downloads.download(url, joinpath(dir,local_filename))
-        break
-      catch
-        @warn "Failed downloading data on attempt $attempt/$maxattempts"
-        sleep(5)  # wait a few sec
-      end
-      attempt += 1
+    dest = joinpath(dir, local_filename)
+    for attempt in 1:maxattempts
+        try
+            return download_validated(url, dest; valid = is_data_file)
+        catch e
+            e isa InterruptException && rethrow()
+            @warn "Failed downloading $url on attempt $attempt/$maxattempts: $e"
+            if attempt < maxattempts
+                sleep(5 * attempt)  # back off progressively
+            end
+        end
     end
-    if isempty(file_ext)
-      error("Could not download GMT topography data")
-    end
-
-    return file_ext
-end 
+    error("Could not download data from $url after $maxattempts attempts")
+end

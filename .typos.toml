@@ -2,7 +2,12 @@
 MOR = "MOR"
 dum = "dum"
 Shepard = "Shepard"
+arange = "arange"
+iy = "iy"
+iz = "iz"
 nin = "nin"
+tect = "tect"
+Monserrat = "Monserrat" # misspelling corrected by _pubbot (author_fixes)
 
 [files]
-extend-exclude = ["tutorials/*.pvsm"]
+extend-exclude = ["tutorials/*.pvsm","docs/paper/paper.bib"]
